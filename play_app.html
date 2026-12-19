@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Citrus</title>
+<style>
+  :root {
+    --light: #ebecd0;
+    --dark: #739552;
+    --hl-light: #f5f682;
+    --hl-dark: #b9ca43;
+    --bg: #302e2b;
+    --panel: #262522;
+    --row-alt: #2b2a27;
+    --text: #e8e6e3;
+    --muted: #8b8987;
+    --move: #c9c8c6;
+    --chip: #4b4847;
+    --chip-edge: #67645f;
+    --bar-dark: #403d39;
+    --green: #81b64c;
+    --green-edge: #45753c;
+    --button: #3c3a37;
+    --button-hover: #4a4845;
+    /* Full window height, unless the window is too narrow for that plus
+       the evaluation bar and move list beside it. */
+    --board: max(320px, min(100vh, calc(100vw - 420px)));
+    --sq: calc(var(--board) / 8);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none; -webkit-user-select: none; overflow: hidden;
+  }
+  .layout { display: flex; align-items: stretch; gap: 14px; padding: 0 20px; }
+
+  /* evaluation bar */
+  .evalbar {
+    position: relative; width: calc(var(--sq) * 0.27); min-width: 22px;
+    height: var(--board); background: var(--bar-dark); border-radius: 3px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .evalbar.flipped { flex-direction: column-reverse; }
+  .evalbar .black { background: var(--bar-dark); transition: flex-basis .45s ease; flex: 0 0 50%; }
+  .evalbar .white { background: #fff; flex: 1 1 auto; }
+  .evalbar .label {
+    position: absolute; left: 0; right: 0; text-align: center;
+    font-size: 11px; font-weight: 700; letter-spacing: -.2px; padding: 4px 0;
+  }
+  .evalbar .label.at-bottom { bottom: 0; }
+  .evalbar .label.at-top { top: 0; }
+  .evalbar .label.on-white { color: var(--bar-dark); }
+  .evalbar .label.on-black { color: #fff; }
+
+  /* board */
+  .board {
+    position: relative; width: var(--board); height: var(--board);
+    display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr);
+    overflow: hidden; touch-action: none;
+  }
+  .sq { position: relative; }
+  .sq.l { background: var(--light); }
+  .sq.d { background: var(--dark); }
+  .sq.l.hl { background: var(--hl-light); }
+  .sq.d.hl { background: var(--hl-dark); }
+  .sq.check { background-image: radial-gradient(circle, rgba(255,0,0,.85) 0%, rgba(231,0,0,.55) 30%, rgba(169,0,0,0) 72%); }
+  .coord {
+    position: absolute; font-weight: 700; font-size: calc(var(--sq) * 0.19);
+    line-height: 1; pointer-events: none;
+  }
+  .coord.rank { top: calc(var(--sq) * 0.05); left: calc(var(--sq) * 0.06); }
+  .coord.file { bottom: calc(var(--sq) * 0.04); right: calc(var(--sq) * 0.07); }
+  .sq.l .coord { color: var(--dark); }
+  .sq.d .coord { color: var(--light); }
+  .piece {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 2;
+  }
+  .piece.lifted { opacity: .35; }
+  .dot::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: 33%; height: 33%; transform: translate(-50%, -50%);
+    border-radius: 50%; background: rgba(0,0,0,.14); z-index: 3;
+  }
+  .ring::after {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    box-shadow: inset 0 0 0 calc(var(--sq) * 0.09) rgba(0,0,0,.14); z-index: 3;
+  }
+  .ghost {
+    position: fixed; width: var(--sq); height: var(--sq);
+    pointer-events: none; z-index: 50; transform: translate(-50%, -50%);
+    cursor: grabbing;
+  }
+  .board.can-move .sq.own { cursor: grab; }
+  .promo {
+    position: absolute; width: var(--sq); background: #fff; z-index: 40;
+    box-shadow: 0 6px 24px rgba(0,0,0,.45); border-radius: 3px; overflow: hidden;
+  }
+  .promo img { display: block; width: var(--sq); height: var(--sq); cursor: pointer; }
+  .promo img:hover { background: #e8e8e8; }
+  .promo .close {
+    height: calc(var(--sq) * 0.45); display: flex; align-items: center;
+    justify-content: center; color: #777; background: #f1f1f1; cursor: pointer;
+    font-size: 18px;
+  }
+  .result-card {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    background: rgba(38,37,34,.96); border-radius: 8px; padding: 18px 26px;
+    text-align: center; z-index: 45; box-shadow: 0 10px 36px rgba(0,0,0,.5);
+  }
+  .result-card .big { font-size: 24px; font-weight: 800; }
+  .result-card .small { color: var(--muted); margin-top: 2px; }
+
+  /* side panel */
+  .side {
+    width: 330px; height: var(--board); background: var(--panel);
+    border-radius: 6px; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .side header { padding: 14px 16px 10px; border-bottom: 1px solid #3a3835; }
+  .title { font-weight: 800; font-size: 17px; }
+  .status { color: var(--muted); font-size: 13.5px; margin-top: 2px; min-height: 19px; }
+  .status .think::after { content: "…"; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .moves { flex: 1; overflow-y: auto; padding: 4px 0; }
+  .row { display: grid; grid-template-columns: 52px 1fr 1fr; align-items: center; height: 34px; }
+  .row:nth-child(even) { background: var(--row-alt); }
+  .num { color: var(--muted); font-weight: 600; padding-left: 22px; font-size: 14px; }
+  .mv {
+    justify-self: start; display: inline-flex; align-items: center; gap: 3px;
+    padding: 2px 6px; border-radius: 3px; color: var(--move); font-weight: 700;
+    font-size: 15px; cursor: pointer; border-bottom: 2px solid transparent;
+  }
+  .mv:hover { background: #3a3835; }
+  .mv.active { background: var(--chip); border-bottom-color: var(--chip-edge); color: #fff; }
+  .mv img { width: 17px; height: 17px; margin-top: -2px; }
+  .info { padding: 8px 16px; color: var(--muted); font-size: 12.5px; border-top: 1px solid #3a3835; min-height: 36px; }
+  .info b { color: var(--move); font-weight: 600; }
+  .nav { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid #3a3835; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px 14px; align-items: center; }
+  button, select {
+    font: inherit; font-size: 13.5px; font-weight: 600; color: var(--text);
+    background: var(--button); border: 0; border-radius: 5px; padding: 8px 11px;
+    cursor: pointer; box-shadow: 0 2px 0 rgba(0,0,0,.25);
+  }
+  button:hover, select:hover { background: var(--button-hover); }
+  button:disabled { opacity: .4; cursor: default; }
+  .nav button { flex: 1; padding: 7px 0; font-size: 15px; }
+  .primary { background: var(--green); box-shadow: 0 3px 0 var(--green-edge); color: #fff; }
+  .primary:hover { background: #8ec359; }
+  label.sel { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  .error { color: #f07167; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="evalbar" id="evalbar" title="">
+    <div class="black" id="barBlack"></div>
+    <div class="white"></div>
+    <div class="label" id="barLabel">0.0</div>
+  </div>
+
+  <div class="board" id="board"></div>
+
+  <aside class="side">
+    <header>
+      <div class="title">Citrus</div>
+      <div class="status" id="status">Loading…</div>
+    </header>
+    <div class="moves" id="moves"></div>
+    <div class="info" id="info"></div>
+    <div class="nav">
+      <button id="first" title="Start">&#x23EE;</button>
+      <button id="prev" title="Back (←)">&#x25C0;</button>
+      <button id="next" title="Forward (→)">&#x25B6;</button>
+      <button id="last" title="Latest">&#x23ED;</button>
+    </div>
+    <div class="controls">
+      <button class="primary" id="newgame">New game</button>
+      <select id="color" title="Your colour">
+        <option value="white">as White</option>
+        <option value="black">as Black</option>
+        <option value="random">random</option>
+      </select>
+      <label class="sel">Bot
+        <select id="sims" title="Simulations a move"></select>
+      </label>
+      <button id="undo" title="Take back your last move">Takeback</button>
+      <button id="flip" title="Flip the board">Flip</button>
+      <button id="quit" title="Stop Citrus">Quit</button>
+    </div>
+  </aside>
+</div>
+
+<script>
+const FILES = "abcdefgh";
+const boardEl = document.getElementById("board");
+let S = null;            // last state from the server
+let view = 0;            // ply on show
+let flipped = false;
+let selected = null;     // square name
+let busy = false;        // the bot is thinking
+let promoOpen = null;
+let errorText = "";
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+const latest = () => S.history.length;
+const fenAt = ply => ply === 0 ? S.start_fen : S.history[ply - 1].fen;
+const humanColor = () => S.human === "white" ? "w" : "b";
+const canMove = () => S && view === latest() && !busy && !S.result
+  && S.turn === humanColor();
+
+function pieces(fen) {
+  const map = {};
+  fen.split(" ")[0].split("/").forEach((row, i) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) f += +ch;
+      else { map[FILES[f] + (8 - i)] = ch; f++; }
+    }
+  });
+  return map;
+}
+const code = ch => (ch === ch.toUpperCase() ? "w" : "b") + ch.toUpperCase();
+
+function squareAt(r, c) {
+  return flipped ? FILES[7 - c] + (r + 1) : FILES[c] + (8 - r);
+}
+
+// ------------------------------------------------------------- board
+function renderBoard() {
+  const map = pieces(fenAt(view));
+  const last = view > 0 ? S.history[view - 1].uci : null;
+  const marks = new Set();
+  if (last) { marks.add(last.slice(0, 2)); marks.add(last.slice(2, 4)); }
+  if (selected) marks.add(selected);
+  const targets = selected && canMove() ? (S.legal[selected] || []) : [];
+  const live = canMove();
+
+  boardEl.classList.toggle("can-move", live);
+  boardEl.innerHTML = "";
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const sq = squareAt(r, c);
+      const fileIx = FILES.indexOf(sq[0]), rank = +sq[1];
+      const el = document.createElement("div");
+      el.className = "sq " + ((fileIx + rank) % 2 === 1 ? "d" : "l");
+      el.dataset.sq = sq;
+      if (marks.has(sq)) el.classList.add("hl");
+      if (view === latest() && S.check === sq) el.classList.add("check");
+      if (c === 0) el.insertAdjacentHTML("beforeend", `<span class="coord rank">${rank}</span>`);
+      if (r === 7) el.insertAdjacentHTML("beforeend", `<span class="coord file">${sq[0]}</span>`);
+      const ch = map[sq];
+      if (ch) {
+        const img = document.createElement("img");
+        img.className = "piece"; img.src = `/piece/${code(ch)}.svg`;
+        img.draggable = false;
+        el.appendChild(img);
+        if (live && code(ch)[0] === humanColor()) el.classList.add("own");
+      }
+      if (targets.includes(sq)) el.classList.add(ch ? "ring" : "dot");
+      boardEl.appendChild(el);
+    }
+  }
+  if (S.result && view === latest()) {
+    const card = document.createElement("div");
+    card.className = "result-card";
+    card.innerHTML = `<div class="big">${S.result.replace("1/2-1/2", "½-½")}</div>
+      <div class="small">${resultWords()}</div>`;
+    boardEl.appendChild(card);
+  }
+}
+
+function resultWords() {
+  if (!S.result) return "";
+  if (S.result === "1/2-1/2") return `Draw · ${S.reason}`;
+  const whiteWon = S.result === "1-0";
+  const youWon = whiteWon === (S.human === "white");
+  return `${youWon ? "You won" : "Citrus won"} · ${S.reason}`;
+}
+
+// ------------------------------------------------------------- eval bar
+function evalAt(ply) {
+  for (let p = Math.min(ply, S.evals.length - 1); p >= 0; p--)
+    if (S.evals[p]) return S.evals[p];
+  return {v: 0, cp: 0};
+}
+
+function renderEval() {
+  const bar = document.getElementById("evalbar");
+  const label = document.getElementById("barLabel");
+  bar.classList.toggle("flipped", flipped);
+  let whiteShare, text, whiteAhead;
+  if (S.result && view === latest()) {
+    whiteShare = S.result === "1-0" ? 100 : S.result === "0-1" ? 0 : 50;
+    text = S.result.replace("1/2-1/2", "½-½");
+    whiteAhead = S.result !== "0-1";
+    bar.title = "game over";
+  } else {
+    const e = evalAt(view);
+    // The bar is the net's own win expectation: (v + 1) / 2.
+    whiteShare = Math.max(4, Math.min(96, (e.v + 1) * 50));
+    text = (Math.abs(e.cp) / 100).toFixed(1);
+    whiteAhead = e.cp >= 0;
+    bar.title = `${e.cp >= 0 ? "+" : ""}${(e.cp / 100).toFixed(2)}  (${e.cp} cp, value ${e.v >= 0 ? "+" : ""}${e.v.toFixed(3)} for White)`;
+  }
+  document.getElementById("barBlack").style.flexBasis = (100 - whiteShare) + "%";
+  label.textContent = text;
+  // As on chess.com: the number sits at the end of the side that is ahead.
+  const whiteAtBottom = !flipped;
+  const atBottom = whiteAhead === whiteAtBottom;
+  label.className = "label " + (atBottom ? "at-bottom" : "at-top") + " "
+    + (whiteAhead ? "on-white" : "on-black");
+}
+
+// ------------------------------------------------------------- move list
+function renderMoves() {
+  const box = document.getElementById("moves");
+  box.innerHTML = "";
+  const h = S.history;
+  for (let i = 0; i < h.length; i += 2) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<span class="num">${i / 2 + 1}.</span>`;
+    for (const j of [i, i + 1]) {
+      const cell = document.createElement("span");
+      if (j < h.length) {
+        const m = h[j];
+        cell.className = "mv" + (view === j + 1 ? " active" : "");
+        cell.dataset.ply = j + 1;
+        cell.innerHTML = (m.piece ? `<img src="/piece/f${m.color}${m.piece}.svg" alt="">` : "")
+          + `<span>${m.san}</span>`;
+        cell.onclick = () => go(j + 1);
+      }
+      row.appendChild(cell);
+    }
+    box.appendChild(row);
+  }
+  const active = box.querySelector(".active");
+  if (active) active.scrollIntoView({block: "nearest"});
+  else if (view === latest()) box.scrollTop = box.scrollHeight;
+}
+
+function renderSide() {
+  const status = document.getElementById("status");
+  if (errorText) status.innerHTML = `<span class="error">${errorText}</span>`;
+  else if (busy) status.innerHTML = `<span class="think">Citrus is thinking</span>`;
+  else if (S.result) status.textContent = resultWords();
+  else if (view !== latest()) status.textContent = `Reviewing move ${view} of ${latest()} · → to return`;
+  else status.textContent = S.turn === humanColor() ? "Your move" : "Citrus to move";
+
+  const info = document.getElementById("info");
+  if (S.info) {
+    const t = S.info.top.map(x => `${x.san} ${x.visits}`).join(" · ");
+    info.innerHTML = `<b>${S.info.sims.toLocaleString()}</b> sims in <b>${S.info.seconds}s</b>
+      (${S.info.nps.toLocaleString()}/s)<br>searched: ${t}`;
+  } else info.textContent = "";
+
+  const sims = document.getElementById("sims");
+  if (!sims.options.length)
+    S.sim_choices.forEach(n => sims.add(new Option(`${n.toLocaleString()} sims`, n)));
+  sims.value = S.sims;
+  document.getElementById("undo").disabled = busy || !S.history.length;
+  document.getElementById("prev").disabled = view === 0;
+  document.getElementById("first").disabled = view === 0;
+  document.getElementById("next").disabled = view === latest();
+  document.getElementById("last").disabled = view === latest();
+}
+
+function render() {
+  renderBoard(); renderEval(); renderMoves(); renderSide();
+}
+
+function go(ply) {
+  view = Math.max(0, Math.min(latest(), ply));
+  selected = null; closePromo();
+  render();
+}
+
+// ------------------------------------------------------------- moving
+async function play(uci) {
+  selected = null; closePromo(); errorText = "";
+  try {
+    S = await api("/api/move", {uci});
+  } catch (e) { errorText = e.message; render(); return; }
+  view = latest();
+  render();
+  await botTurn();
+}
+
+async function botTurn() {
+  if (S.result || S.turn === humanColor()) return;
+  busy = true; render();
+  try { S = await api("/api/bot", {}); }
+  catch (e) { errorText = e.message; }
+  busy = false; view = latest(); render();
+}
+
+function attempt(from, to) {
+  if (!(S.legal[from] || []).includes(to)) return false;
+  if (S.promotions.includes(from + to)) openPromo(from, to);
+  else play(from + to);
+  return true;
+}
+
+function openPromo(from, to) {
+  closePromo();
+  const box = document.createElement("div");
+  box.className = "promo";
+  const c = flipped ? 7 - FILES.indexOf(to[0]) : FILES.indexOf(to[0]);
+  const fromTop = (to[1] === "8") !== flipped;
+  box.style.left = `calc(var(--sq) * ${c})`;
+  box.style[fromTop ? "top" : "bottom"] = "0";
+  const color = humanColor();
+  const order = ["q", "n", "r", "b"];
+  const imgs = order.map(p => {
+    const img = document.createElement("img");
+    img.src = `/piece/${color}${p.toUpperCase()}.svg`;
+    img.onclick = ev => { ev.stopPropagation(); play(from + to + p); };
+    return img;
+  });
+  const close = document.createElement("div");
+  close.className = "close"; close.textContent = "✕";
+  close.onclick = ev => { ev.stopPropagation(); closePromo(); render(); };
+  (fromTop ? [...imgs, close] : [close, ...imgs.reverse()]).forEach(x => box.appendChild(x));
+  boardEl.appendChild(box);
+  promoOpen = box;
+}
+function closePromo() { if (promoOpen) { promoOpen.remove(); promoOpen = null; } }
+
+// drag or click, chess.com style
+let drag = null;
+boardEl.addEventListener("pointerdown", ev => {
+  if (ev.button !== 0 || promoOpen) return;
+  const sqEl = ev.target.closest(".sq");
+  if (!sqEl || !canMove()) return;
+  const sq = sqEl.dataset.sq;
+  if (selected && sq !== selected && attempt(selected, sq)) return;
+  if (!sqEl.classList.contains("own")) { selected = null; render(); return; }
+  const again = selected === sq;
+  selected = sq;
+  render();
+  const piece = boardEl.querySelector(`[data-sq="${sq}"] .piece`);
+  const ghost = document.createElement("img");
+  ghost.className = "ghost"; ghost.src = piece.src;
+  ghost.style.left = ev.clientX + "px"; ghost.style.top = ev.clientY + "px";
+  document.body.appendChild(ghost);
+  piece.classList.add("lifted");
+  drag = {from: sq, ghost, again};
+  boardEl.setPointerCapture(ev.pointerId);
+});
+boardEl.addEventListener("pointermove", ev => {
+  if (!drag) return;
+  drag.ghost.style.left = ev.clientX + "px";
+  drag.ghost.style.top = ev.clientY + "px";
+});
+boardEl.addEventListener("pointerup", ev => {
+  if (!drag) return;
+  const {from, ghost, again} = drag;
+  drag = null; ghost.remove();
+  const under = document.elementFromPoint(ev.clientX, ev.clientY);
+  const sqEl = under && under.closest(".sq");
+  const to = sqEl ? sqEl.dataset.sq : null;
+  if (to && to !== from && attempt(from, to)) return;
+  if (to === from && again) selected = null;   // second click lets go
+  render();
+});
+
+// ------------------------------------------------------------- controls
+document.getElementById("newgame").onclick = async () => {
+  let human = document.getElementById("color").value;
+  if (human === "random") human = Math.random() < .5 ? "white" : "black";
+  flipped = human === "black";
+  selected = null; closePromo(); errorText = "";
+  busy = true; if (S) render();
+  S = await api("/api/new", {human, sims: +document.getElementById("sims").value || undefined});
+  busy = false; view = 0; render();
+  await botTurn();
+};
+document.getElementById("undo").onclick = async () => {
+  if (busy) return;
+  selected = null; closePromo(); errorText = "";
+  S = await api("/api/undo", {}); view = latest(); render();
+};
+document.getElementById("flip").onclick = () => { flipped = !flipped; closePromo(); render(); };
+document.getElementById("sims").onchange = async ev => {
+  S = await api("/api/settings", {sims: +ev.target.value}); render();
+};
+document.getElementById("quit").onclick = async () => {
+  if (!confirm("Quit Citrus? The game in progress will end.")) return;
+  try { await api("/api/quit", {}); } catch (e) {}
+  document.body.innerHTML = '<div style="color:#8b8987;font-size:18px">Citrus has quit. You can close this window.</div>';
+  window.close();
+};
+document.getElementById("first").onclick = () => go(0);
+document.getElementById("prev").onclick = () => go(view - 1);
+document.getElementById("next").onclick = () => go(view + 1);
+document.getElementById("last").onclick = () => go(latest());
+document.addEventListener("keydown", ev => {
+  if (ev.target.tagName === "SELECT") return;
+  if (ev.key === "ArrowLeft") go(view - 1);
+  else if (ev.key === "ArrowRight") go(view + 1);
+  else if (ev.key === "ArrowUp") go(0);
+  else if (ev.key === "ArrowDown") go(latest());
+  else if (ev.key === "f") { flipped = !flipped; render(); }
+});
+
+(async () => {
+  S = await api("/api/state");
+  flipped = S.human === "black";
+  view = latest();
+  render();
+  await botTurn();
+})();
+</script>
+</body>
+</html>

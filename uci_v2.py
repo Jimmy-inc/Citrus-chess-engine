@@ -251,7 +251,11 @@ class Engine:
             while ponder and self.pondering and not limit.stopped:
                 time.sleep(0.005)
 
-        if board.is_game_over(claim_draw=True):
+        # Only a position with no legal move ends things here: a threefold
+        # or fifty-move draw is over only once claimed, and Lichess plays on
+        # until then (v2cpp answered 0000 in a perpetual and lost on time,
+        # Nov 1).
+        if not any(board.legal_moves):
             hold()
             out("bestmove 0000")
             return

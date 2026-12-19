@@ -87,6 +87,33 @@ network-evaluation cache shared across moves, and CPU-side clean-up. In a
 replay of real games the optimised search chose the same move in 90 of 90
 positions as the original.
 
+## Frontier NNUE against the CNN
+
+`c1-sb400`, an NNUE with Stockfish's inputs trained from scratch on 40B
+positions and searched by our alpha-beta engine on 8 CPU cores, against
+`l12wk_cos` (CNN + MCTS on an RTX A4000), 0.5 s a move, Nov 19:
+
+| | games | c1 score | Elo |
+|---|---|---|---|
+| all openings | 994 | 32.6% (+120 =400 −474) | about −130 |
+| balanced openings only | 218 | 28.4% | about −160 |
+
+From the same lopsided opening, the side with the good position won 86% of
+the time when it was `l12wk_cos` (282 of 327) and 31% when it was `c1` (104
+of 337, with 189 draws). Follow-up tests, same day:
+
+| test | result |
+|---|---|
+| search at 0.5 s, 8 threads | c1 870k nodes/s, depth 9.5; Stockfish 19 2.8M, depth 17 |
+| c1 given 10× the time, middlegame positions it later lost | mean loss 30.6 → 14.7 cp (CNN: 19.6) |
+| conversions from 30 lopsided starts | c1 0.5 s 7, c1 2 s **15**, CNN 27, older CNN (`mix_best`) 27 |
+| win vs draw in 3–5 piece tablebase positions, same material (AUC) | CNN 0.99, older CNN 0.99, Stockfish static 0.86, **c1 0.73** |
+
+So c1 loses mainly because it searches too little (slower per node and far
+less depth per node than Stockfish) and because its evaluation does not know
+won endgames. A compressed evaluation scale is not the reason: the older CNN's
+value head is just as compressed and converts as well as the newer one.
+
 ## Lichess
 
 [Jimmy_inc3710](https://lichess.org/@/Jimmy_inc3710), snapshots before
@@ -97,6 +124,9 @@ each change of net:
 | Sep 29 | `v2_best` | 2282 | 2163 | 365 |
 | Oct 2 | `mix_best` (faster search part-way through) | 2437 | 2262 | 523 |
 | Oct 6 | **v2 final**: `mix_best`, cpuct 2.5, castling fix, pondering | **2514** | 2281 | 604 |
+| Oct 7 | v2 final, unchanged (bot stopped) | **2568** (peak 2571) | 2284 | 675 |
 
 Rapid passed 2500 on the final v2 settings: +77 over 78 games after the
-Oct 2 snapshot, rating deviation 45.
+Oct 2 snapshot, rating deviation 45. It kept climbing on the same
+settings until the bot was stopped on Oct 7: 2568 after 58 more games,
+**peak 2571**.

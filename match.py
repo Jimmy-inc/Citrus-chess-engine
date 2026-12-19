@@ -66,7 +66,7 @@ import chess.engine
 import chess.pgn
 
 from train import ChessNet
-from search import run_search, choose
+from search_batched import run_search, choose   # search.py (unbatched) is gone; same functions, batched
 
 
 def arg(name, default=None, cast=str):

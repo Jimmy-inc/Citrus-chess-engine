@@ -31,3 +31,33 @@ FizzBuzz/
 
 # Sound effect of unknown origin; may not be ours to publish
 idle_trainer/assets/*.mp3
+
+# Standalone bot folder: the built engine and bundled libtorch (336 MB)
+Citrus-bot/citrus
+Citrus-bot/lib/
+
+# Backups superseded by git history
+*.bak-*
+
+# IDE and local tool settings
+.idea/
+*.iml
+.claude/
+
+# Fishtest PGNs (data, 326 MB)
+SF19 dev/
+
+# Nets and built binaries
+*.cnue
+*.cnue.arch
+*.nnue
+*.nnue.check
+abengine/citrus_ab
+v2cpp/v2cpp
+nnue/target/
+*.o
+*.bin.check
+
+# Test outputs (results are recorded in CLAUDE.md)
+gap/*.json
+gap/*.jsonl

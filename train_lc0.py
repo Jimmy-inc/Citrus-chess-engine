@@ -50,7 +50,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from encoding_v2 import PLANES, POLICY_SIZE, planes_from_pieces
-from train_v2 import ChessNetV2, pick_device, amp_dtype, device_supports_amp
+from train_v2 import ChessNetV2, head_sizes, pick_device, amp_dtype, device_supports_amp
 from convert_lc0 import make_dtype
 
 VAL_POSITIONS = 200_000
@@ -217,7 +217,7 @@ def main():
         ckpt = torch.load(latest_path, map_location=device)
         blocks, channels = ckpt.get("blocks", blocks), ckpt.get("channels",
                                                                 channels)
-        model = ChessNetV2(blocks, channels).to(device)
+        model = ChessNetV2(blocks, channels, **head_sizes(ckpt["model"])).to(device)
         model.load_state_dict(ckpt["model"])
         step = ckpt.get("step", 0)
         best_loss = ckpt.get("best_loss", float("inf"))
@@ -229,7 +229,7 @@ def main():
             sys.exit(1)
         blocks, channels = ckpt.get("blocks", blocks), ckpt.get("channels",
                                                                 channels)
-        model = ChessNetV2(blocks, channels).to(device)
+        model = ChessNetV2(blocks, channels, **head_sizes(ckpt["model"])).to(device)
         model.load_state_dict(ckpt["model"])
         step = 0
         best_loss = float("inf")

@@ -36,7 +36,7 @@ import torch.nn.functional as F
 from torch.nn.utils.fusion import fuse_conv_bn_eval
 import chess
 
-from train_v2 import ChessNetV2, pick_device
+from train_v2 import ChessNetV2, head_sizes, pick_device
 import encoding_v2
 from encoding_v2 import encode_boards, policy_indices
 from quiescence import qsearch
@@ -587,9 +587,25 @@ def load(ckpt_path):
         print(f"{ckpt_path} is not a v2 checkpoint - use search_batched.py "
               f"for the older nets")
         sys.exit(1)
-    model = ChessNetV2(ckpt.get("blocks", 12), ckpt.get("channels", 256))
+    if ckpt.get("arch") == "cf6m":
+        from chessformer import ChessFormerV2
+        model = ChessFormerV2(
+            layers=ckpt.get("blocks", 8),
+            d_model=ckpt.get("channels", 256),
+            d_ff=ckpt.get("d_ff", 256),
+            pawn_attn=ckpt.get("pawn_attn", ()),
+            pos_enc=ckpt.get("pos_enc", "shaw"),
+            value_channels=ckpt.get("value_channels", 16),
+            value_hidden=ckpt.get("value_hidden", 256),
+        )
+        model.load_state_dict(ckpt["model"])
+        model.eval()
+        return model, ckpt
+    model = ChessNetV2(ckpt.get("blocks", 12), ckpt.get("channels", 256),
+                       **head_sizes(ckpt["model"]))
     model.load_state_dict(ckpt["model"])
     model.eval()
+    model.as_score = True      # a WDL net answers win - loss, as the search expects
     fuse_batchnorm(model)
     return model, ckpt
 

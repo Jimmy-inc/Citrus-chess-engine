@@ -1,0 +1,30 @@
+[package]
+name = "citrus-nnue"
+version = "0.1.0"
+edition = "2021"
+description = "Citrus NNUE: Stockfish-layout input features (K32H3, Full_Threats, PP_3Wide) and the bullet trainer"
+license = "MIT"
+
+[dependencies]
+bulletformat = "1.8.0"
+montyformat = "0.9.2"
+sfbinpack = "0.6.4"
+ureq = "2"
+# the trainer only: bullet pinned to the commit tested on the cluster (Nov 17)
+bullet_lib = { git = "https://github.com/jw1912/bullet", rev = "5d70177680437b7c0ddf958bd4722d95afa78b0c", optional = true }
+bullet-trainer = { git = "https://github.com/jw1912/bullet", rev = "5d70177680437b7c0ddf958bd4722d95afa78b0c", optional = true }
+
+[features]
+train = ["dep:bullet_lib", "dep:bullet-trainer"]
+cuda = ["train", "bullet_lib/cuda", "bullet-trainer/cuda"]
+
+[[bin]]
+name = "train"
+required-features = ["train"]
+
+[[bin]]
+name = "train_moe"
+required-features = ["train"]
+
+[profile.release]
+opt-level = 3

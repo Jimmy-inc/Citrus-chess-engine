@@ -1,2 +1,9 @@
-# The cluster login is replaced on commit by a local clean filter
+# The cluster login and contact email are replaced on commit by a local clean filter
 CLAUDE.md filter=private
+*.py filter=private
+*.sh filter=private
+*.md filter=private
+*.cpp filter=private
+*.h filter=private
+*.mm filter=private
+*.rs filter=private

@@ -16,12 +16,31 @@ stop early rather than processing all of it.
 positions with noisier labels; higher keeps fewer, cleaner ones. The default
 of 18 discards under 10% of the database.
 
+Streaming, de-duplication and resuming (Oct 27), for re-reading a newer copy
+of the database without storing it:
+
+    # fingerprints of every position already extracted (64-bit hashes)
+    python extract_evals.py --hash data/archive/evals_d22.bin data/evals_d22.hash.npy
+
+    # stream from Lichess, keep only positions not in the old file
+    curl -sfL https://database.lichess.org/lichess_db_eval.jsonl.zst | \
+        python extract_evals.py - data/evals_new.bin --min-depth 22 \
+            --exclude data/evals_d22.hash.npy --resume
+
+IN may be - for standard input. --exclude drops positions whose fingerprint
+(pieces, side to move, castling, en passant) is in the given sorted array.
+--resume continues OUT: OUT.progress records how many input lines were read
+when the records in OUT were written, so a rerun truncates OUT to those
+records and skips those lines - a dropped download costs only the time to
+decompress past them again, not the parsing.
+
 Records are 72 bytes and are NOT the same format as extract.py produces -
 they carry a centipawn score instead of a game result, so they cannot be
 concatenated with your existing .bin files.
 """
 
 import json
+import os
 import sys
 import time
 
@@ -124,13 +143,39 @@ def fill(buf, i, board, move, cp):
     buf["cp"][i] = cp
 
 
+def position_hash(recs):
+    """64-bit fingerprint of each record's position (not its move or score)."""
+    pieces = np.ascontiguousarray(recs["pieces"]).view(np.uint64)     # (n, 8)
+    h = np.full(len(recs), 0x9E3779B97F4A7C15, dtype=np.uint64)
+    extra = (recs["stm"].astype(np.uint64)
+             | (recs["castling"].astype(np.uint8).astype(np.uint64) << np.uint64(8))
+             | (recs["ep"].astype(np.uint8).astype(np.uint64) << np.uint64(16)))
+    with np.errstate(over="ignore"):
+        for col in list(pieces.T) + [extra]:
+            h ^= col
+            h *= np.uint64(0xBF58476D1CE4E5B9)
+            h ^= h >> np.uint64(31)
+    return h
+
+
+def write_hashes(src, dst, chunk=5_000_000):
+    recs = np.memmap(src, dtype=EVAL_RECORD, mode="r")
+    out = np.empty(len(recs), dtype=np.uint64)
+    for s in range(0, len(recs), chunk):
+        out[s:s + chunk] = position_hash(np.array(recs[s:s + chunk]))
+    out.sort()
+    dupes = int((out[1:] == out[:-1]).sum())
+    np.save(dst, out)
+    print(f"{len(out):,} fingerprints of {src} -> {dst} ({dupes:,} repeated)")
+
+
 def lines(path):
     """Stream decompressed lines without unpacking the whole archive.
 
     A partially downloaded file ends mid-frame, which raises ZstdError. That
     is expected here, not a failure - we just stop at the last whole line.
     """
-    with open(path, "rb") as raw:
+    with (open(path, "rb") if path != "-" else open(sys.stdin.fileno(), "rb", closefd=False)) as raw:
         reader = zstandard.ZstdDecompressor().stream_reader(raw)
         buffer = b""
         while True:
@@ -153,6 +198,9 @@ def main():
     if len(sys.argv) < 3:
         print(__doc__)
         sys.exit(1)
+    if sys.argv[1] == "--hash":
+        write_hashes(sys.argv[2], sys.argv[3])
+        return
 
     src = sys.argv[1]
     out_path = sys.argv[2]
@@ -167,13 +215,25 @@ def main():
     elif len(sys.argv) > 3 and not sys.argv[3].startswith("--"):
         max_records = int(sys.argv[3])
 
+    exclude = None
+    if "--exclude" in sys.argv:
+        exclude = np.load(sys.argv[sys.argv.index("--exclude") + 1])
+        print(f"excluding {len(exclude):,} known positions")
+    skip = done_records = 0
+    progress_path = out_path + ".progress"
+    resume = "--resume" in sys.argv
+    if resume and os.path.exists(progress_path):
+        skip, done_records = map(int, open(progress_path).read().split())
+        print(f"resuming: {done_records:,} records already written, skipping {skip:,} lines")
+
     print(f"minimum evaluation depth: {min_depth}")
     if max_records:
         print(f"stopping after {max_records:,} records")
 
     buf = np.zeros(BUFFER_SIZE, dtype=EVAL_RECORD)
-    filled = written = 0
-    seen = skipped_shallow = skipped_bad = 0
+    filled = 0
+    written = done_records
+    seen = skipped_shallow = skipped_bad = known = 0
     start = time.time()
 
     # The database does not document whether cp is from White's point of view
@@ -183,13 +243,37 @@ def main():
     white_pov = True
     decided = False
 
-    out = open(out_path, "wb")
+    def flush(n):
+        nonlocal known
+        chunk = buf[:n]
+        if exclude is not None:
+            h = position_hash(chunk)
+            pos = np.minimum(np.searchsorted(exclude, h), len(exclude) - 1)
+            new = exclude[pos] != h
+            known += int((~new).sum())
+            chunk = chunk[new]
+        out.write(chunk.tobytes())
+        out.flush()
+        # Lines read so far match the records now in the file exactly, so a
+        # restart can pick up here.
+        with open(progress_path + ".tmp", "w") as f:
+            f.write(f"{seen} {written + len(chunk)}\n")
+        os.replace(progress_path + ".tmp", progress_path)
+        return len(chunk)
+
+    if resume:
+        out = open(out_path, "ab")
+        out.truncate(done_records * EVAL_RECORD.itemsize)
+    else:
+        out = open(out_path, "wb")
     try:
         for raw in lines(src):
             if max_records is not None and written + filled >= max_records:
                 break
 
             seen += 1
+            if seen <= skip:
+                continue
             if seen % 200_000 == 0:
                 rate = seen / (time.time() - start)
                 print(f"{seen:>11,} lines | {written + filled:>10,} records | "
@@ -248,13 +332,11 @@ def main():
             fill(buf, filled, board, move, stored)
             filled += 1
             if filled == BUFFER_SIZE:
-                out.write(buf.tobytes())
-                written += filled
+                written += flush(filled)
                 filled = 0
 
         if filled:
-            out.write(buf[:filled].tobytes())
-            written += filled
+            written += flush(filled)
     finally:
         out.close()
 
@@ -267,6 +349,8 @@ def main():
     print(f"  lines read       : {seen:,}")
     print(f"  too shallow      : {skipped_shallow:,}")
     print(f"  unparseable      : {skipped_bad:,}")
+    if exclude is not None:
+        print(f"  already known    : {known:,}")
     print(f"  records written  : {written:,}")
     print(f"  file size        : {written * EVAL_RECORD.itemsize / 1e6:.0f} MB")
 

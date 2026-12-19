@@ -48,16 +48,26 @@ Options (label):
     --pgn        games to read; quote globs                     (required)
     --out        label file for this shard                      (required)
     --depth      Stockfish depth                                (default 18)
+    --max-time   seconds a single search may take before it stops short
+                 of --depth; a few mating-attack positions make Stockfish's
+                 search explode and would otherwise hang a shard  (default 30)
     --workers    parallel Stockfish processes                    (default 4)
     --engine     Stockfish binary                       (default stockfish)
     --hash       hash MB per Stockfish process                (default 128)
     --shard      i/n: this job takes every nth game             (default 0/1)
     --games      stop after this many games                   (default all)
+    --only NAME  label only the positions where the player of that name
+                 (PGN White/Black header) is to move: a net's weaknesses
+                 from games against another engine. The rest get no search
 
 Options (select):
     --labels     label files; quote globs                       (required)
     --out        training records to write; without it, report only
-    --rule       new or old                                   (default new)
+    --rule       new, old or old-same                         (default new).
+                 old-same: old's thresholds, but a blunder is the played
+                 move scored over --drop worse than the best by the same
+                 search, so it works on --only files, where old's
+                 before/after test finds blunders only in self-play
     --mistake-cp new rule: played move this much worse is a mistake (20)
     --mate-slack new rule: allowed extra moves to mate before a slower mate
                  counts                                          (default 0)
@@ -161,12 +171,21 @@ def put_move(row, prefix, move):
         row[prefix + "_promo"] = move.promotion or 0
 
 
-def label_game(game, engine, depth):
-    """One LABEL row per position of the game, in order."""
+def label_game(game, engine, depth, max_time=None, only=None):
+    """One LABEL row per position of the game, in order. With only, the
+    positions where the other player is to move get no Stockfish search:
+    their rows carry no best or played move (best_from and played_from -1
+    on a live position), so no rule can flag them."""
     board = game.board()
+    names = {chess.WHITE: game.headers.get("White"),
+             chess.BLACK: game.headers.get("Black")}
     moves = list(game.mainline())
     rows = np.zeros(len(moves) + 1, dtype=LABEL)
-    limit = chess.engine.Limit(depth=depth)
+    # Depth with a time cap: Stockfish stops at whichever comes first. A
+    # normal search takes about a second; on Oct 7 three shards each hung
+    # for hours on a single search in a mating attack, where depth 14 alone
+    # took over two minutes.
+    limit = chess.engine.Limit(depth=depth, time=max_time)
     net = None                  # the net's eval of the position about to move
 
     for ply in range(len(moves) + 1):
@@ -182,8 +201,14 @@ def label_game(game, engine, depth):
             row["best_cp"] = settled if mover == chess.WHITE else -settled
             put_move(row, "best", None)
             put_move(row, "played", None)
+        elif only is not None and names[mover] != only:
+            put_move(row, "best", None)
+            put_move(row, "played", None)
         else:
             info = engine.analyse(board, limit)
+            if info.get("depth", depth) < depth:
+                print(f"  time cap: depth {info.get('depth')} in "
+                      f"{board.fen()}", flush=True)
             pv = info.get("pv")
             best = pv[0] if pv else None
             row["best_cp"], row["best_mate"] = scored(info["score"].pov(mover))
@@ -215,9 +240,9 @@ def label_game(game, engine, depth):
 
 
 def label_one(payload):
-    index, pgn_text, depth = payload
+    index, pgn_text, depth, max_time, only = payload
     game = chess.pgn.read_game(io.StringIO(pgn_text))
-    rows = label_game(game, _engine, depth) if game is not None else \
+    rows = label_game(game, _engine, depth, max_time, only) if game is not None else \
         np.zeros(0, dtype=LABEL)
     rows["game"] = index
     return index, rows
@@ -250,6 +275,7 @@ def label():
     if not pattern or not out_path:
         sys.exit("label needs --pgn and --out")
     depth = arg("--depth", 18, int)
+    max_time = arg("--max-time", 30.0, float) or None
     workers = arg("--workers", 4, int)
     engine_path = arg("--engine", "stockfish")
     hash_mb = arg("--hash", 128, int)
@@ -262,19 +288,24 @@ def label():
     paths = sorted(glob.glob(pattern))
     if not paths:
         sys.exit(f"no PGN files match {pattern!r} (quote the glob)")
+    only = arg("--only")
     meta = {"pgn": pattern, "files": paths, "depth": depth,
             "shard": list(shard), "games": limit}
+    if only is not None:
+        meta["only"] = only
     done = resume_point(out_path, meta)
 
     print(f"reading {len(paths)} file(s) matching {pattern!r}, shard "
           f"{shard[0]} of {shard[1]}")
-    print(f"Stockfish depth {depth}  |  {workers} workers  |  {hash_mb}MB "
-          f"hash each  |  writing {out_path}")
+    print(f"Stockfish depth {depth}, at most {max_time}s a search  |  "
+          f"{workers} workers  |  {hash_mb}MB hash each  |  writing {out_path}")
+    if only is not None:
+        print(f"only the positions where {only!r} is to move")
     if done:
         print(f"resuming after {done:,} games already labelled")
     print(flush=True)
 
-    work = ((i, text, depth) for i, text in
+    work = ((i, text, depth, max_time, only) for i, text in
             enumerate(read_games(paths, limit, shard)) if i >= done)
     start = time.time()
     games = positions = moved = mistakes50 = mistakes20 = 0
@@ -330,15 +361,25 @@ def judge(rows, settings):
     has_best = rows["best_from"] >= 0
     same_game_next = np.zeros(n, dtype=bool)
     same_game_next[:-1] = rows["game"][1:] == rows["game"][:-1]
+    # A next position skipped by label --only has no score to compare with.
+    skipped = (rows["best_from"] < 0) & (rows["terminal"] == 0)
+    same_game_next[:-1] &= ~skipped[1:]
     after = np.zeros(n, dtype=np.int32)          # mover's view, old rule
     after[:-1] = -best[1:]
 
     flags = {}
-    if settings["rule"] == "old":
+    if settings["rule"] in ("old", "old-same"):
         c = settings["clamp"]
-        drop = np.clip(best, -c, c) - np.clip(after, -c, c)
-        flags["blunder"] = (same_game_next & has_best
-                            & (drop > settings["drop"]), drop)
+        if settings["rule"] == "old":
+            drop = np.clip(best, -c, c) - np.clip(after, -c, c)
+            judged = same_game_next & has_best
+        else:
+            # The played move's score from the same search instead of the
+            # next position's: works when --only left the next one unsearched.
+            drop = (np.clip(best, -c, c)
+                    - np.clip(rows["played_cp"].astype(np.int32), -c, c))
+            judged = has_best & (rows["played_from"] >= 0)
+        flags["blunder"] = (judged & (drop > settings["drop"]), drop)
         gap = np.abs(np.clip(rows["net_cp"].astype(np.int32), -c, c)
                      - np.clip(best, -c, c))
         flags["misjudged"] = ((rows["has_net"] == 1) & has_best
@@ -390,15 +431,19 @@ def select():
         "disagree": arg("--disagree", 100, int),
         "clamp": arg("--clamp", JUDGE_CLAMP, int),
     }
-    if settings["rule"] not in ("new", "old"):
-        sys.exit("--rule is new or old")
+    if settings["rule"] not in ("new", "old", "old-same"):
+        sys.exit("--rule is new, old or old-same")
 
     paths, parts = load_labels(pattern)
     positions = sum(len(rows) for _, rows in parts)
     games = sum(len(np.unique(rows["game"])) for _, rows in parts)
     print(f"{len(paths)} label file(s): {games:,} games, {positions:,} "
           f"positions")
-    if settings["rule"] == "old":
+    if settings["rule"] == "old-same":
+        print(f"rule: old-same - played move over {settings['drop']}cp worse "
+              f"by the same search, disagreement over {settings['disagree']}cp, "
+              f"judged within +/-{settings['clamp']}cp")
+    elif settings["rule"] == "old":
         print(f"rule: old (label_weak.py) - drop over {settings['drop']}cp, "
               f"disagreement over {settings['disagree']}cp, judged within "
               f"+/-{settings['clamp']}cp")

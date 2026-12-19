@@ -185,6 +185,13 @@ def main():
     seed = arg("--seed", None, int)
     if seed is not None:
         random.seed(seed)
+    # --pairs FIRST:LAST plays only opening pairs FIRST..LAST-1 of the full
+    # match, so one match can be split over several GPUs. Every opening is
+    # still generated in order (only the openings draw on `random`), so each
+    # shard plays exactly the games the unsplit match would have.
+    first_pair, last_pair = 0, games // 2
+    if arg("--pairs"):
+        first_pair, last_pair = (int(v) for v in arg("--pairs").split(":"))
     engine_v2.CLAIM_DRAWS = "--claim-draws" in sys.argv
     # The fix is the default; --castling-fix is still accepted, and changes
     # nothing. --old-castling plays with the old, broken lookup.
@@ -219,7 +226,12 @@ def main():
           + ("king onto rook, as trained (fixed)"
              if encoding_v2.CASTLE_ONTO_ROOK else "e1g1 (the old lookup)"))
     print(f"{games} games from {opening_plies}-ply random openings"
-          + (f", seed {seed}" if seed is not None else "") + "\n")
+          + (f", seed {seed}" if seed is not None else "")
+          + (f"; this shard plays pairs {first_pair}-{last_pair - 1} "
+             f"(games {2 * first_pair + 1}-{2 * last_pair})"
+             if arg("--pairs") else "") + "\n")
+    if arg("--pairs"):
+        games = 2 * (last_pair - first_pair)
 
     pgn_file = open(pgn_path, "w") if pgn_path else None
     scores = []
@@ -227,8 +239,10 @@ def main():
     start = time.time()
 
     try:
-        for pair in range(games // 2):
+        for pair in range(last_pair):
             opening = random_opening(opening_plies)
+            if pair < first_pair:
+                continue
 
             for bot_is_white in (True, False):
                 played = len(scores) + 1
