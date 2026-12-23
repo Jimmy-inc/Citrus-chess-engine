@@ -37,8 +37,12 @@ if "--gate" in sys.argv:
 else:
     import search_v2
     from chessformer_fast import FastChessFormer
-    m, _ = search_v2.load(arg("--ckpt"))
-    net = FastChessFormer(m.cpu(), True)
+    m, ck = search_v2.load(arg("--ckpt"))
+    if ck.get("pos_enc") == "gab":      # Dec 18: GAB nets are traced as they are
+        from export_gab import Wrap
+        net = Wrap(m.cpu())
+    else:
+        net = FastChessFormer(m.cpu(), True)
 net = net.eval().to(dev).half()
 torch.set_grad_enabled(False)
 recs = np.asarray(np.memmap("data/evals_d22_valtail.bin", dtype=EVAL_RECORD, mode="r")[:4080])

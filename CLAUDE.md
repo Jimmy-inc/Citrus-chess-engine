@@ -131,9 +131,11 @@ Public on GitHub as **Citrus**: https://github.com/Jimmy-inc/Citrus-chess-engine
 `.gitignore` keeps out data, checkpoints, tablebases, PGNs, logs and old
 backup folders. Commits use the GitHub noreply email, set for this repo
 only. A local clean filter (`.gitattributes`, `filter.private` in
-`.git/config`) writes the cluster login as `UTORID` in the published copy
-of this file; the local copy keeps the real one. A fresh clone lacks the
-filter, so set it again before committing from there.
+`.git/config`) writes the cluster login as `UTORID` and the university
+email as `EMAIL` in the published copies of the notes, scripts and source
+files (since Dec 19; before, only this file); the local copies keep the
+real ones. A fresh clone lacks the filter, so set it again before
+committing from there.
 
 ---
 
@@ -1932,6 +1934,14 @@ Lc0 team's ChessFormer), adapted by Jimmy to this project's input and policy.
     **From-scratch twin final** (job 6624, Dec 18 ~10:35 am, 400k steps; log 53.1% /
     0.1030): yardstick all 200k **54.55% / CE 1.3014 / MSE 0.04078 / |err| 0.1144**, behind
     gabT (55.33 / 0.1092) in every bucket. Not matched. `checkpoints/cf6m_gab_best{.pt,_plain.ts}`.
+    **gabT2 final** (job 6654, Dec 19 2:37 am, 600k steps; log 53.6% / 0.0967 on 20,480):
+    yardstick all 200k **55.51% / CE 1.2695 / MSE 0.03755 / |err| 0.1074** (gabT 0.1092,
+    cf6m_swa 0.1046): the extra 1.2B positions closed ~40% of the value gap. Exports
+    `cf6m_gabT2_best_plain.{ts,pt2}` (pt2 vs ts: value 7.3e-3, top move 99.83%). **Match vs
+    cf6m_swa at equal time** (same setup as gabT's), controller 6687, tag `gabT2_vs_swa`.
+    **Result (finished Dec 19, 3:09 pm, no engine errors): +311 =416 −283 over 1,010
+    games, 51.4%, +10 (−7 to +26).** Ahead of gabT's −6, as its better yardstick
+    predicted, but still not significant: level to slightly better than cf6m_swa.
 - **Shaw attention from the 225-entry tables** (Dec 15, `attn_bench.py`): q·a_k,
   a_q·k and attn·a_v computed as matmuls against the (225, H, Dh) tables plus gathers
   and a collision-free scatter, instead of the 64×64-expanded tables. Exact (float32:
@@ -2330,6 +2340,11 @@ mostly classes as rapid.
 | 2026-11-23 | `l12wk_cos_final.pt`, same engine code (Nov 14, 1:30 pm – Nov 20; incl. the 52 time forfeits of Nov 14-19, then the stream patch) | 2637 (1288) | 2510 (262) | 2564 (103) | 2138? (10) | 1,663 in these pools |
 | 2026-11-24 | `cf6m_swa.pt`, plain export, patched engine (Nov 23, 10:03 pm – Nov 24, 10:10 am) | 2647 (1310) | 2509 (265) | 2591 (108) | 2138? (10) | 1,693 in these pools |
 | 2026-12-03 | `cf6m_swa_fused.ts`, CUDA graphs (Nov 24, 3:29 pm – Nov 30, 9:37 am; rapid only, 2500+ from Nov 24 evening) | **2788** (1595) | 2510 (266) | 2591 (108) | 2138? (10) | 1,979 in these pools |
+| 2026-12-22 | eval gate `cf6m_gate_eval_fused.ts`, cpuct 2.0 (Dec 3, 9:18 am – Dec 21, 5:31 pm; two GPUs from Dec 10, AOTInductor engine from Dec 14) | **2879** (2547) | 2510 (266) | 2591 (108) | 2138? (10) | 2,931 in these pools |
+
+**Bot offline since Dec 21, 5:31 pm**: job 6547 was cancelled mid-game (Slurm:
+"CANCELLED … SIGNAL Terminated"; game VAWK8CVg, +0.73 at move 26, then lost on
+time, −7). Nothing queued behind it.
 
 **From Dec 14, 9:26 pm the bot runs the AOTInductor engine** (`v2cpp_aoti/`,
 `run_engine_bot_aoti.sh`, `config_aoti.yml`; same eval-gate net, cuda2, cpuct 2.0,
